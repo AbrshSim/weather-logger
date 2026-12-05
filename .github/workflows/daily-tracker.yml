@@ -2,8 +2,16 @@ name: Dynamic Daily Data Tracker
 
 on:
   schedule:
-    - cron: '0 0 * * *' # Runs daily at midnight UTC
+    # Three chances a day (UTC), away from the busy top of the hour.
+    # The first run that fires does the work; later ones skip.
+    - cron: '17 1 * * *'
+    - cron: '17 7 * * *'
+    - cron: '17 13 * * *'
   workflow_dispatch:
+
+# Never let two runs commit at the same time
+concurrency:
+  group: daily-tracker
 
 jobs:
   track-data:
@@ -14,6 +22,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }} # latest branch tip, even if this run was queued
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -25,13 +35,20 @@ jobs:
 
       - name: Randomly Generate & Commit Data
         run: |
+          # Scheduled runs do nothing if today (UTC) already has a commit
+          LAST_DAY=$(TZ=UTC0 git log -1 --date=format-local:%F --format=%cd)
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$LAST_DAY" = "$(date -u +%F)" ]; then
+            echo "Already committed today, skipping."
+            exit 0
+          fi
+
           git config --local user.email "AbrehamBlog@gmail.com"
           git config --local user.name "AbrshSim"
 
           # Defined list of specific commit counts to hit all green shades
           CHOICES=(2 3 6 9)
 
-          # Pick a random index from the list (0 through 6)
+          # Pick a random index from the list (0 through 3)
           RANDOM_INDEX=$((RANDOM % ${#CHOICES[@]}))
           NUM_COMMITS=${CHOICES[$RANDOM_INDEX]}
 
